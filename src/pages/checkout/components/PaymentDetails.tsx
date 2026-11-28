@@ -136,6 +136,8 @@ const PaymentDetails = () => {
           },
         });
         setTimeout(() => navigate("/profile/orders"), 1500);
+      } else if (createOrder.rejected.match(resultAction)) {
+        toast.error((resultAction.payload as string) || "Unable to place order.");
       }
       return;
     }
@@ -183,6 +185,8 @@ const PaymentDetails = () => {
               },
             });
             setTimeout(() => navigate("/profile/orders"), 1500);
+          } else if (createOrder.rejected.match(resultAction)) {
+            toast.error((resultAction.payload as string) || "Unable to confirm order.");
           }
         },
         prefill: {

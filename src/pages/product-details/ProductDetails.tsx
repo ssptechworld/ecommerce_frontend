@@ -1,10 +1,11 @@
 // --- Libraries
 import { useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 // --- Local Files
 import { useAppDispatch, useAppSelector } from "@app/hooks";
 import { clearSingleProduct, fetchSingleProduct } from "@features/products/productsSlice";
+import { isProductSold } from "@utils/productStatus";
 
 // --- Local Components
 import Discount from "@components/card/components/discount/Discount";
@@ -41,6 +42,7 @@ const categoryToPath: Record<string, string> = {
 // --- Main Component
 const ProductDetails = () => {
   const { category, id } = useParams();
+  const navigate = useNavigate();
   const [count, setCount] = useState<number>(1);
   const currentCategory = category === "special-offers" ? "specialOffers" : category;
 
@@ -63,6 +65,7 @@ const ProductDetails = () => {
 
   // --- Add To Cart Logic
   const addToCartFunc = (product: ProductType) => {
+    if (isProductSold(product)) return;
     const cartItem = {
       productId: product._id,
       title: product.title,
@@ -75,6 +78,12 @@ const ProductDetails = () => {
     dispatch(addToCart(cartItem));
   };
 
+  const handleBuyNow = (product: ProductType) => {
+    if (isProductSold(product)) return;
+    addToCartFunc(product);
+    navigate("/checkout");
+  };
+
   // --- Save for Later toggle
   const handleWishlistToggle = (product: ProductType) => {
     if (!isAuthenticated) return;
@@ -85,11 +94,15 @@ const ProductDetails = () => {
     }
   };
 
+  const isSold = singleProduct ? isProductSold(singleProduct) : false;
+  const maxQuantity =
+    singleProduct?.stock !== undefined && singleProduct.stock > 0 ? Math.min(25, singleProduct.stock) : 25;
+
   // --- Handle Count Change Function
   const handleCountChange = (value: string) => {
+    if (isSold) return;
     const num = Number(value);
-    const maxVal = singleProduct?.stock !== undefined && singleProduct.stock > 0 ? Math.min(25, singleProduct.stock) : 1;
-    if (num >= 1 && num <= maxVal) setCount(num);
+    if (num >= 1 && num <= maxQuantity) setCount(num);
     else if (value === "") setCount(1);
   };
 
@@ -119,9 +132,9 @@ const ProductDetails = () => {
                 <div>
                   <h1 className="text-primary text-xl sm:text-[22px] font-medium underline decoration-warning mb-2.5 flex flex-wrap items-center gap-2 sm:gap-3">
                     {singleProduct.title}
-                    {(singleProduct.stock === undefined || singleProduct.stock <= 0) && (
-                      <span className="bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider no-underline">
-                        Sold Out
+                    {isSold && (
+                      <span className="bg-red-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded uppercase tracking-wider no-underline">
+                        SOLD
                       </span>
                     )}
                   </h1>
@@ -139,21 +152,34 @@ const ProductDetails = () => {
                       className="border border-primary w-20 rounded-sm p-1 outline-none disabled:opacity-50 disabled:bg-gray-100"
                       value={count}
                       min={1}
-                      max={singleProduct.stock !== undefined && singleProduct.stock > 0 ? Math.min(25, singleProduct.stock) : 1}
-                      disabled={singleProduct.stock === undefined || singleProduct.stock <= 0}
+                      max={maxQuantity}
+                      disabled={isSold}
                     />
                     <button
                       type="button"
                       aria-label="Add to cart"
                       onClick={() => addToCartFunc(singleProduct)}
-                      disabled={singleProduct.stock === undefined || singleProduct.stock <= 0}
+                      disabled={isSold}
                       className={`px-4 py-1.5 rounded-sm font-bold transition-all duration-150 ${
-                        singleProduct.stock === undefined || singleProduct.stock <= 0
+                        isSold
                           ? "bg-gray-300 text-gray-500 cursor-not-allowed"
                           : "bg-warning text-primary cursor-pointer hover:bg-amber-300 active:scale-[0.98]"
                       }`}
                     >
-                      {singleProduct.stock === undefined || singleProduct.stock <= 0 ? "Out of Stock" : "Add to cart"}
+                      {isSold ? "Sold" : "Add to cart"}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Buy now"
+                      onClick={() => handleBuyNow(singleProduct)}
+                      disabled={isSold}
+                      className={`px-4 py-1.5 rounded-sm font-bold transition-all duration-150 ${
+                        isSold
+                          ? "bg-gray-300 text-gray-500 cursor-not-allowed"
+                          : "bg-primary text-white cursor-pointer hover:bg-primary/90 active:scale-[0.98]"
+                      }`}
+                    >
+                      Buy Now
                     </button>
 
                     {/* Save for Later */}

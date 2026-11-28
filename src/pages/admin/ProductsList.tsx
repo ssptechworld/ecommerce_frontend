@@ -4,11 +4,12 @@ import { Link, useNavigate } from "react-router";
 import toast from "react-hot-toast";
 
 // --- React Icons
-import { FiSearch, FiEdit, FiTrash2, FiPlus, FiToggleLeft, FiToggleRight, FiX, FiChevronLeft, FiChevronRight } from "react-icons/fi";
+import { FiSearch, FiEdit, FiTrash2, FiPlus, FiX, FiChevronLeft, FiChevronRight } from "react-icons/fi";
 
 // --- Utils
 import { formatCurrency } from "@utils/formatCurrency";
 import { cn } from "@utils/cn";
+import { getProductStatus } from "@utils/productStatus";
 
 // --- Custom Hooks & Actions
 import { useAppDispatch, useAppSelector } from "@app/hooks";
@@ -70,22 +71,27 @@ const ProductsList = () => {
     setCurrentPage(1);
   };
 
-  // --- Toggle Product Status
-  const handleToggleStatus = async (product: ProductType) => {
-    const targetStatus = !(product.enabled ?? true);
+  // --- Update Product Sold / Not Sold Status
+  const handleStatusChange = async (product: ProductType, targetStatus: "available" | "sold") => {
+    const currentStatus = getProductStatus(product);
+    if (currentStatus === targetStatus) return;
+
     setTogglingIds((prev) => ({ ...prev, [product._id]: true }));
 
     try {
       const result = await dispatch(
         toggleProductStatus({
           id: product._id,
-          enabled: targetStatus,
+          status: targetStatus,
+          enabled: true,
         }),
       ).unwrap();
 
-      toast.success(`Product "${result.title}" ${targetStatus ? "enabled" : "disabled"}`);
+      toast.success(
+        `Product "${result.title}" marked as ${targetStatus === "sold" ? "Sold" : "Not Sold"}`,
+      );
     } catch (err) {
-      toast.error(typeof err === "string" ? err : "Failed to toggle status");
+      toast.error(typeof err === "string" ? err : "Failed to update product status");
     } finally {
       setTogglingIds((prev) => ({ ...prev, [product._id]: false }));
     }
@@ -211,8 +217,9 @@ const ProductsList = () => {
                 </tr>
               ) : adminProducts.length > 0 ? (
                 adminProducts.map((product) => {
-                  const isEnabled = product.enabled ?? true;
-                  const isToggling = togglingIds[product._id];
+                  const productStatus = getProductStatus(product);
+                  const isSold = productStatus === "sold";
+                  const isToggling = Boolean(togglingIds[product._id]);
 
                   return (
                     <tr
@@ -266,46 +273,52 @@ const ProductsList = () => {
                         </div>
                       </td>
 
-                      {/* Status */}
+                      {/* Status (Sold / Not Sold Direct Control) */}
                       <td>
-                        <span
-                          className={cn(
-                            "px-2.5 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider inline-flex items-center gap-1",
-                            isEnabled
-                              ? "bg-emerald-100 text-emerald-700 border border-emerald-300"
-                              : "bg-rose-100 text-rose-700 border border-rose-300",
+                        <div className="inline-flex items-center justify-center gap-2">
+                          <select
+                            aria-label={`Availability status for ${product.title}`}
+                            disabled={isToggling}
+                            value={productStatus}
+                            onChange={(e) =>
+                              handleStatusChange(product, e.target.value as "available" | "sold")
+                            }
+                            className={cn(
+                              "px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase tracking-wide border outline-none cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-wait",
+                              isSold
+                                ? "bg-red-100 text-red-700 border-red-300 focus:border-red-500"
+                                : "bg-emerald-100 text-emerald-700 border-emerald-300 focus:border-emerald-500",
+                            )}
+                          >
+                            <option value="available">Not Sold</option>
+                            <option value="sold">Sold</option>
+                          </select>
+                          {isToggling && (
+                            <div
+                              aria-label="Updating status"
+                              className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin shrink-0"
+                            />
                           )}
-                        >
-                          <span
-                            className={cn("w-1.5 h-1.5 rounded-full", isEnabled ? "bg-emerald-500" : "bg-rose-500")}
-                          />
-                          {isEnabled ? "Enabled" : "Disabled"}
-                        </span>
+                        </div>
                       </td>
 
                       {/* Actions */}
                       <td>
                         <div className="flex items-center justify-center gap-3">
-                          {/* Toggle Status Button */}
+                          {/* Quick Sold / Not Sold Toggle Button */}
                           <button
                             type="button"
                             disabled={isToggling}
                             className={cn(
-                              "transition-all p-1 rounded cursor-pointer disabled:opacity-50",
-                              isEnabled
-                                ? "text-emerald-600 hover:bg-emerald-50"
-                                : "text-gray-400 hover:bg-gray-100",
+                              "px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-50",
+                              isSold
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                                : "bg-red-50 text-red-700 border-red-200 hover:bg-red-100",
                             )}
-                            title={isEnabled ? "Disable Product" : "Enable Product"}
-                            onClick={() => handleToggleStatus(product)}
+                            title={isSold ? "Mark as Not Sold" : "Mark as Sold"}
+                            onClick={() => handleStatusChange(product, isSold ? "available" : "sold")}
                           >
-                            {isToggling ? (
-                              <div className="w-4 h-4 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-                            ) : isEnabled ? (
-                              <FiToggleRight size={22} className="text-emerald-600" />
-                            ) : (
-                              <FiToggleLeft size={22} className="text-gray-400" />
-                            )}
+                            {isSold ? "Mark Not Sold" : "Mark Sold"}
                           </button>
 
                           {/* Edit Link */}

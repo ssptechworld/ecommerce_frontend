@@ -15,6 +15,7 @@ import RatingAndViews from "@components/card/components/rating-and-reviews/Ratin
 // --- Utils
 import { cn } from "@utils/cn";
 import { getOptimizedImageUrl } from "@utils/optimizeImage";
+import { isProductSold } from "@utils/productStatus";
 
 // --- RTK
 import { useAppDispatch, useAppSelector } from "@app/hooks";
@@ -31,6 +32,7 @@ type SpecialOfferCardProps = {
 const SpecialOfferCard = ({ specialOffer, isOdd }: SpecialOfferCardProps) => {
   const { _id, title, images, discount, rating, reviewsCount, price, priceAfterDiscount, category } = specialOffer;
   const hasMultipleImages = images && images.length > 1;
+  const isSold = isProductSold(specialOffer);
 
   // --- RTK
   const dispatch = useAppDispatch();
@@ -42,6 +44,7 @@ const SpecialOfferCard = ({ specialOffer, isOdd }: SpecialOfferCardProps) => {
   const handleAddToCart = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isSold) return;
     dispatch(
       addToCart({
         productId: _id,
@@ -83,6 +86,11 @@ const SpecialOfferCard = ({ specialOffer, isOdd }: SpecialOfferCardProps) => {
       <div className="flex max-sm:flex-col items-center justify-center gap-4 w-full max-lg:w-4/5 max-xl:w-3/5 mx-auto flex-1">
         {/* Product Image */}
         <div className="relative w-40 h-40 sm:w-50 sm:h-50 shrink-0 overflow-hidden rounded-md">
+          {isSold && (
+            <span className="absolute top-2 left-2 z-20 bg-red-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded shadow-md tracking-widest uppercase">
+              SOLD
+            </span>
+          )}
           {hasMultipleImages ? (
             <div className="flex w-full h-full transition-transform duration-500 ease-in-out group-hover:-translate-x-full">
               <img
@@ -136,10 +144,16 @@ const SpecialOfferCard = ({ specialOffer, isOdd }: SpecialOfferCardProps) => {
             type="button"
             aria-label={`Add ${title} to cart`}
             onClick={handleAddToCart}
-            className="flex items-center gap-1.5 bg-warning text-primary text-xs font-bold px-3 py-1.5 rounded-full shadow-sm hover:bg-amber-300 active:scale-[0.97] transition-all duration-150 cursor-pointer"
+            disabled={isSold}
+            className={cn(
+              "flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full transition-all duration-150",
+              isSold
+                ? "bg-gray-200 text-gray-500 cursor-not-allowed shadow-none"
+                : "bg-warning text-primary shadow-sm hover:bg-amber-300 active:scale-[0.97] cursor-pointer",
+            )}
           >
             <GrCart className="text-sm" />
-            Add to Cart
+            {isSold ? "Sold" : "Add to Cart"}
           </button>
 
           {/* Save for Later */}

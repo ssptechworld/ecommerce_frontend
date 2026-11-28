@@ -37,6 +37,7 @@ export type ProductType = BaseEntityType & {
   readonly stock?: number;
   readonly minimumOrderQuantity?: number;
   readonly enabled?: boolean;
+  readonly status?: "available" | "sold";
 };
 
 export type BrandType = {

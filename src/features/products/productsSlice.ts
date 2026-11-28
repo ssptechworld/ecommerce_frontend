@@ -174,12 +174,15 @@ export const fetchAdminProducts = createAsyncThunk<
 
 export const toggleProductStatus = createAsyncThunk<
   ProductType,
-  { id: string; enabled: boolean },
+  { id: string; status?: "available" | "sold"; enabled?: boolean },
   { rejectValue: string }
->("products/toggleStatus", async ({ id, enabled }, { rejectWithValue }) => {
+>("products/toggleStatus", async ({ id, status, enabled }, { rejectWithValue }) => {
   try {
-    const response = await api.patch(`/products/${id}/status`, { enabled });
-    return response.data.product;
+    const payload: { status?: "available" | "sold"; enabled?: boolean } = {};
+    if (status !== undefined) payload.status = status;
+    if (enabled !== undefined) payload.enabled = enabled;
+    const response = await api.patch(`/products/${id}/status`, payload);
+    return response.data?.product ?? response.data;
   } catch (error) {
     return rejectWithValue(errorMsg(error));
   }

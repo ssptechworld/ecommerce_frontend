@@ -12,6 +12,7 @@ import type { ProductType } from "@/types/types";
 import { getOptimizedImageUrl } from "@utils/optimizeImage";
 import { formatCurrency } from "@utils/formatCurrency";
 import { cn } from "@utils/cn";
+import { isProductSold } from "@utils/productStatus";
 
 // --- Local Components
 import RatingAndViews from "@components/card/components/rating-and-reviews/RatingAndReviews";
@@ -28,8 +29,9 @@ type ProductCardProps = Omit<React.HTMLAttributes<HTMLDivElement>, "id"> & {
 
 // --- Main Component
 const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
-  const { _id, category, images, title, description, reviewsCount, rating, price, priceAfterDiscount, stock = 0 } = product;
-  const isSoldOut = stock <= 0;
+  const { _id, category, images, title, description, reviewsCount, rating, price, priceAfterDiscount, stock } = product;
+  const isSold = isProductSold(product);
+  const maxStock = typeof stock === "number" && stock > 0 ? stock : 25;
   
   // Local state for quantity selector
   const [quantity, setQuantity] = useState(1);
@@ -50,7 +52,7 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
   const handleAddToCart = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (isSoldOut) return;
+    if (isSold) return;
     dispatch(
       addToCart({
         productId: _id,
@@ -78,7 +80,7 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
   const handleIncrement = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (quantity < stock) {
+    if (!isSold && quantity < maxStock) {
       setQuantity(prev => prev + 1);
     }
   };
@@ -86,7 +88,7 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
   const handleDecrement = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (quantity > 1) {
+    if (!isSold && quantity > 1) {
       setQuantity(prev => prev - 1);
     }
   };
@@ -157,11 +159,11 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
              </span>
           </div>
 
-          {/* Sold Out Overlay */}
-          {isSoldOut && (
+          {/* Sold Badge */}
+          {isSold && (
             <div className="absolute inset-0 bg-white/60 flex items-center justify-center z-20 backdrop-blur-[2px]">
-              <span className="bg-red-500 text-white text-xs font-bold px-3 py-1 rounded shadow-md tracking-widest uppercase">
-                Sold Out
+              <span className="bg-red-600 text-white text-xs font-bold px-3 py-1 rounded shadow-md tracking-widest uppercase">
+                SOLD
               </span>
             </div>
           )}
@@ -207,7 +209,7 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
                 type="button"
                 className="w-7 h-7 flex items-center justify-center text-gray-600 font-medium hover:bg-gray-200 rounded-lg transition-colors disabled:opacity-50"
                 onClick={handleDecrement}
-                disabled={quantity <= 1 || isSoldOut}
+                disabled={quantity <= 1 || isSold}
               >
                 -
               </button>
@@ -218,7 +220,7 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
                 type="button"
                 className="w-7 h-7 flex items-center justify-center text-gray-600 font-medium hover:bg-gray-200 rounded-lg transition-colors disabled:opacity-50"
                 onClick={handleIncrement}
-                disabled={quantity >= stock || isSoldOut}
+                disabled={quantity >= maxStock || isSold}
               >
                 +
               </button>
@@ -229,16 +231,16 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
               type="button"
               aria-label={`Add ${title} to cart`}
               onClick={handleAddToCart}
-              disabled={isSoldOut}
+              disabled={isSold}
               className={cn(
                 "flex-grow h-11 flex items-center justify-center gap-2 text-sm font-bold rounded-xl shadow-md transition-all duration-200",
-                isSoldOut
+                isSold
                   ? "bg-gray-200 text-gray-500 cursor-not-allowed shadow-none"
                   : "bg-[#81b238] text-white hover:bg-[#6c982b] active:scale-[0.98]"
               )}
             >
               <FaShoppingCart />
-              {isSoldOut ? "Out of Stock" : "Add to Cart"}
+              {isSold ? "Sold" : "Add to Cart"}
             </button>
           </div>
         </div>

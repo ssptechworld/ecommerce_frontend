@@ -1,4 +1,4 @@
-﻿// --- Libraries
+// --- Libraries
 import { Link } from "react-router";
 
 // --- React Icons
@@ -14,6 +14,7 @@ import { addToCart } from "@features/cart/cartSlice";
 // --- Utils
 import { getOptimizedImageUrl } from "@utils/optimizeImage";
 import { formatCurrency } from "@utils/formatCurrency";
+import { isProductSold } from "@utils/productStatus";
 
 // --- Main Component
 const SavedItems = () => {
@@ -22,6 +23,7 @@ const SavedItems = () => {
 
   // --- Handle Add to Cart
   const handleAddToCart = (product: (typeof items)[number]) => {
+    if (isProductSold(product)) return;
     dispatch(
       addToCart({
         productId: product._id,
@@ -64,7 +66,9 @@ const SavedItems = () => {
 
       {/* Items Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-        {items.map((product) => (
+        {items.map((product) => {
+          const isSold = isProductSold(product);
+          return (
           <div
             key={product._id}
             className="bg-white border border-gray-100 rounded-lg shadow-sm hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col"
@@ -72,9 +76,14 @@ const SavedItems = () => {
             {/* Product Image */}
             <Link
               to={`/products/${product.category}/${product._id}`}
-              className="block w-full h-44 overflow-hidden bg-gray-50"
+              className="relative block w-full h-44 overflow-hidden bg-gray-50"
               aria-label={`View ${product.title}`}
             >
+              {isSold && (
+                <span className="absolute top-2 left-2 z-20 bg-red-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded shadow-md tracking-widest uppercase">
+                  SOLD
+                </span>
+              )}
               <img
                 src={getOptimizedImageUrl(product.images[0]?.url, 400)}
                 alt={product.title}
@@ -99,10 +108,15 @@ const SavedItems = () => {
                   type="button"
                   aria-label={`Add ${product.title} to cart`}
                   onClick={() => handleAddToCart(product)}
-                  className="flex-1 flex items-center justify-center gap-2 bg-warning text-primary py-1.5 rounded-md font-semibold text-sm hover:bg-amber-300 active:scale-[0.98] transition-all duration-150 cursor-pointer"
+                  disabled={isSold}
+                  className={`flex-1 flex items-center justify-center gap-2 py-1.5 rounded-md font-semibold text-sm transition-all duration-150 ${
+                    isSold
+                      ? "bg-gray-200 text-gray-500 cursor-not-allowed"
+                      : "bg-warning text-primary hover:bg-amber-300 active:scale-[0.98] cursor-pointer"
+                  }`}
                 >
                   <GrCart className="text-base" />
-                  Add to Cart
+                  {isSold ? "Sold" : "Add to Cart"}
                 </button>
                 <button
                   type="button"
@@ -115,7 +129,8 @@ const SavedItems = () => {
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
