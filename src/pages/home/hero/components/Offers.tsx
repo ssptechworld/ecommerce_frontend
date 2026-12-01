@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 
 // --- Offers Images
 const offerImages = [
-  { url: "/images/banners/offer1.webp", direction: "object-left" },
+  { url: "/images/banners/offer1.png", direction: "object-left" },
   { url: "/images/banners/offer2.webp", direction: "object-right" },
-  { url: "/images/banners/offer3.webp", direction: "object-right" },
+  { url: "/images/banners/offer3.png", direction: "object-right" },
   { url: "/images/banners/offer4.webp", direction: "object-center" },
-  { url: "/images/banners/offer5.webp", direction: "object-right" },
+  { url: "/images/banners/offer5.png", direction: "object-right" },
 ];
 
 // --- Main Component
@@ -38,11 +38,9 @@ const Offers = () => {
           height="500"
           fetchPriority={i === 0 ? "high" : "low"}
           loading={i === 0 ? "eager" : "lazy"}
-          className={`w-full h-full absolute inset-0 object-cover lg:object-fill ${
-            offer.direction
-          } transition-opacity duration-1000 ease-in-out ${
-            index === i ? "opacity-100" : "opacity-0 pointer-events-none"
-          }`}
+          className={`w-full h-full absolute inset-0 object-cover lg:object-fill ${offer.direction
+            } transition-opacity duration-1000 ease-in-out ${index === i ? "opacity-100" : "opacity-0 pointer-events-none"
+            }`}
           aria-hidden={index !== i}
         />
       ))}
