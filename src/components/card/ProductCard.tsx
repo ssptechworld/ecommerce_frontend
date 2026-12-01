@@ -124,7 +124,7 @@ const ProductCard = ({ className, product, ...rest }: ProductCardProps) => {
           )}
 
           {/* Wishlist Button */}
-          <div className="absolute top-4 right-4 z-10 group/heart" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+          <div className="absolute top-4 right-4 z-20 group/heart" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
             <button
               type="button"
               aria-label={isSaved ? `Remove ${title} from saved` : `Save ${title} for later`}

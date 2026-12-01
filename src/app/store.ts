@@ -6,6 +6,10 @@ import toast from "react-hot-toast";
 // --- Types
 import type { CartType, ProductType } from "@/types/types";
 
+// --- Utils
+import { setUnauthorizedHandler } from "@utils/api";
+import { saveStoredAuthUser } from "@utils/authSession";
+
 // --- Reducers & Actions
 
 import products, { addProduct, deleteProduct, updateProduct } from "@features/products/productsSlice";
@@ -14,7 +18,9 @@ import cart, {
   clearCart,
   decreaseQuantity,
   increaseQuantity,
+  loadUserCart,
   removeFromCart,
+  saveCartToStorage,
   fetchCartFromDB,
   syncAddToCartDB,
   syncUpdateCountDB,
@@ -23,12 +29,21 @@ import cart, {
   mergeGuestCartDB,
 } from "@features/cart/cartSlice";
 import users, { deleteUser, updateUserRole } from "@features/users/usersSlice";
-import auth, { loginUser, logout, registerUser, resetPassword, updateProfile } from "@features/auth/authSlice";
+import auth, {
+  loginUser,
+  logout,
+  registerUser,
+  resetPassword,
+  setCredentials,
+  updateProfile,
+} from "@features/auth/authSlice";
 import orders, { createOrder } from "@features/orders/ordersSlice";
 import wishlist, {
   addToWishlist,
   removeFromWishlist,
   clearWishlist,
+  loadUserWishlist,
+  saveWishlistToStorage,
   fetchWishlistFromDB,
   syncAddToWishlistDB,
   syncRemoveFromWishlistDB,
@@ -48,8 +63,11 @@ customMiddleware.startListening({
   effect: (action, listenerApi) => {
     const state = listenerApi.getState() as RootState;
     const isAuthenticated = state.auth.isAuthenticated;
+    const userId = state.auth.user?._id;
 
-    if (isAuthenticated) {
+    if (isAuthenticated && userId) {
+      saveCartToStorage(state.cart.cart, userId);
+
       // Sync to DB
       if (addToCart.match(action)) {
         listenerApi.dispatch(syncAddToCartDB(action.payload));
@@ -65,7 +83,30 @@ customMiddleware.startListening({
       }
     } else {
       // Guest: persist to cart_guest
-      window.localStorage.setItem("cart_guest", JSON.stringify(state.cart.cart));
+      saveCartToStorage(state.cart.cart);
+    }
+  },
+});
+
+customMiddleware.startListening({
+  matcher: isAnyOf(syncAddToCartDB.rejected, syncUpdateCountDB.rejected, syncRemoveFromCartDB.rejected),
+  effect: (action, listenerApi) => {
+    const message = typeof action.payload === "string" ? action.payload : "Unable to update cart";
+    toast.error(message, { id: "cart-toast" });
+    const state = listenerApi.getState() as RootState;
+    if (state.auth.isAuthenticated) {
+      listenerApi.dispatch(fetchCartFromDB());
+    }
+  },
+});
+
+customMiddleware.startListening({
+  actionCreator: mergeGuestCartDB.fulfilled,
+  effect: (_action, listenerApi) => {
+    window.localStorage.removeItem("cart_guest");
+    const state = listenerApi.getState() as RootState;
+    if (state.auth.user?._id) {
+      saveCartToStorage(state.cart.cart, state.auth.user._id);
     }
   },
 });
@@ -76,8 +117,11 @@ customMiddleware.startListening({
   effect: (action, listenerApi) => {
     const state = listenerApi.getState() as RootState;
     const isAuthenticated = state.auth.isAuthenticated;
+    const userId = state.auth.user?._id;
 
-    if (isAuthenticated) {
+    if (isAuthenticated && userId) {
+      saveWishlistToStorage(state.wishlist.items, userId);
+
       // Sync to DB
       if (addToWishlist.match(action)) {
         listenerApi.dispatch(syncAddToWishlistDB(action.payload));
@@ -86,7 +130,30 @@ customMiddleware.startListening({
       }
     } else {
       // Guest: persist to wishlist_guest
-      window.localStorage.setItem("wishlist_guest", JSON.stringify(state.wishlist.items));
+      saveWishlistToStorage(state.wishlist.items);
+    }
+  },
+});
+
+customMiddleware.startListening({
+  matcher: isAnyOf(syncAddToWishlistDB.rejected, syncRemoveFromWishlistDB.rejected),
+  effect: (action, listenerApi) => {
+    const message = typeof action.payload === "string" ? action.payload : "Unable to update wishlist";
+    toast.error(message, { id: "wishlist-toast" });
+    const state = listenerApi.getState() as RootState;
+    if (state.auth.isAuthenticated) {
+      listenerApi.dispatch(fetchWishlistFromDB());
+    }
+  },
+});
+
+customMiddleware.startListening({
+  actionCreator: mergeGuestWishlistDB.fulfilled,
+  effect: (_action, listenerApi) => {
+    window.localStorage.removeItem("wishlist_guest");
+    const state = listenerApi.getState() as RootState;
+    if (state.auth.user?._id) {
+      saveWishlistToStorage(state.wishlist.items, state.auth.user._id);
     }
   },
 });
@@ -99,15 +166,17 @@ customMiddleware.startListening({
   effect: (_action, listenerApi) => {
     const state = listenerApi.getState() as RootState;
     if (state.auth.user) {
-      window.localStorage.setItem("user", JSON.stringify(state.auth.user));
+      saveStoredAuthUser(state.auth.user);
     }
   },
 });
 
-// On login: load user cart & wishlist from DB + merge guest items if present
+// On login (credentials or OAuth): load user cart & wishlist from DB + merge guest items if present
 customMiddleware.startListening({
-  actionCreator: loginUser.fulfilled,
-  effect: (_action, listenerApi) => {
+  matcher: isAnyOf(loginUser.fulfilled, setCredentials),
+  effect: (action, listenerApi) => {
+    const userId = (action.payload as { _id?: string } | undefined)?._id;
+
     // 1. Check guest cart in localStorage
     let guestCart: CartType[] = [];
     try {
@@ -116,9 +185,12 @@ customMiddleware.startListening({
       guestCart = [];
     }
 
+    if (userId) {
+      listenerApi.dispatch(loadUserCart(userId));
+    }
+
     if (guestCart.length > 0) {
       listenerApi.dispatch(mergeGuestCartDB(guestCart));
-      window.localStorage.removeItem("cart_guest");
     } else {
       listenerApi.dispatch(fetchCartFromDB());
     }
@@ -131,9 +203,12 @@ customMiddleware.startListening({
       guestWishlist = [];
     }
 
+    if (userId) {
+      listenerApi.dispatch(loadUserWishlist(userId));
+    }
+
     if (guestWishlist.length > 0) {
       listenerApi.dispatch(mergeGuestWishlistDB(guestWishlist));
-      window.localStorage.removeItem("wishlist_guest");
     } else {
       listenerApi.dispatch(fetchWishlistFromDB());
     }
@@ -160,6 +235,18 @@ customMiddleware.startListening({
 
 customMiddleware.startListening({
   matcher: isAnyOf(addToCart),
+  effect: (_action, listenerApi) => {
+    const state = listenerApi.getState() as RootState;
+    if (!state.auth.isAuthenticated) {
+      toast.success("Product has been added to cart!", {
+        id: "cart-toast",
+      });
+    }
+  },
+});
+
+customMiddleware.startListening({
+  matcher: isAnyOf(syncAddToCartDB.fulfilled),
   effect: () => {
     toast.success("Product has been added to cart!", {
       id: "cart-toast",
@@ -181,6 +268,18 @@ customMiddleware.startListening({
 // - toast : add to wishlist
 customMiddleware.startListening({
   matcher: isAnyOf(addToWishlist),
+  effect: (_action, listenerApi) => {
+    const state = listenerApi.getState() as RootState;
+    if (!state.auth.isAuthenticated) {
+      toast.success("Saved for later! ♥", {
+        id: "wishlist-toast",
+      });
+    }
+  },
+});
+
+customMiddleware.startListening({
+  matcher: isAnyOf(syncAddToWishlistDB.fulfilled),
   effect: () => {
     toast.success("Saved for later! ♥", {
       id: "wishlist-toast",
@@ -341,9 +440,6 @@ customMiddleware.startListening({
   },
 });
 
-// --- Utils
-import { setUnauthorizedHandler } from "@utils/api";
-
 // --- Store
 
 const store = configureStore({
@@ -362,6 +458,11 @@ const store = configureStore({
 setUnauthorizedHandler(() => {
   store.dispatch(logout());
 });
+
+if (store.getState().auth.isAuthenticated && store.getState().auth.user?._id) {
+  store.dispatch(fetchCartFromDB());
+  store.dispatch(fetchWishlistFromDB());
+}
 
 // --- Store Types
 

@@ -29,6 +29,10 @@ const CartProduct = (product: CartType) => {
       toast.error(`Only ${product.stock} items available in stock.`);
       return;
     }
+    if (product.count >= 100) {
+      toast.error("Maximum quantity per item is 100.");
+      return;
+    }
     dispatch(increaseQuantity(id));
   };
   const decreaseQuantityFunc = (id: string) => {

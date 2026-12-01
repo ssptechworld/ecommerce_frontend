@@ -16,12 +16,17 @@ import { updateProfile } from "@features/auth/authSlice";
 import InputField from "@components/inputs/InputField";
 import CustomButton from "@components/custom-button/CustomButton";
 
+const PHONE_REGEX = /^([0-9]{10}|(\+201|01|00201)[0-2,5][0-9]{8})$/;
+
 // --- Address Schema
 const AddressSchema = z.object({
-  city: z.string().min(3, "City must be at least 3 characters").trim(),
-  area: z.string().min(3, "Area must be at least 3 characters").trim(),
-  street: z.string().min(3, "Street must be at least 3 characters").trim(),
-  phone: z.string().regex(/^[0-9]{10}$/, "Phone Number must be exactly 10 digits").trim(),
+  city: z.string().trim().min(2, "City must be at least 2 characters"),
+  area: z.string().trim().min(2, "Area must be at least 2 characters"),
+  street: z.string().trim().min(3, "Street must be at least 3 characters"),
+  phone: z
+    .string()
+    .trim()
+    .regex(PHONE_REGEX, "Phone Number must be 10 digits or a valid mobile number"),
 });
 type AddressSchemaType = z.infer<typeof AddressSchema>;
 

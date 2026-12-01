@@ -1,9 +1,10 @@
 // --- Libraries
-import { createAsyncThunk, createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { createAsyncThunk, createSlice, isAnyOf, type PayloadAction } from "@reduxjs/toolkit";
 import axios from "axios";
 
 // --- Utils
 import api from "@utils/api";
+import { getStoredAuthUser } from "@utils/authSession";
 
 // --- Types
 import type { ProductType } from "@/types/types";
@@ -11,24 +12,53 @@ import type { ProductType } from "@/types/types";
 // --- Error Message
 const errorMsg = (error: unknown) => {
   if (axios.isAxiosError(error)) {
-    return error.response?.data?.message || "Server Error";
+    return error.response?.data?.message || error.message || "Server Error";
   }
   return error instanceof Error ? error.message : "Something went wrong!";
 };
 
+const isRouteNotFoundError = (error: unknown): boolean => {
+  if (!axios.isAxiosError(error) || error.response?.status !== 404) return false;
+  const msg = String(error.response?.data?.message || "");
+  return !msg || /not found|cannot /i.test(msg);
+};
+
+const isValidObjectId = (id?: string): boolean => Boolean(id && /^[a-f\d]{24}$/i.test(id.trim()));
+
 // --- Per-user localStorage helpers
 export const getWishlistKey = (userId?: string) => (userId ? `wishlist_${userId}` : "wishlist_guest");
 
-const loadWishlistFromStorage = (key: string): ProductType[] => {
+export const loadWishlistFromStorage = (key: string): ProductType[] => {
   try {
-    return JSON.parse(window.localStorage.getItem(key) || "[]");
+    const parsed = JSON.parse(window.localStorage.getItem(key) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 };
 
-// --- localStorage (load guest wishlist on init)
-const savedItems: ProductType[] = loadWishlistFromStorage("wishlist_guest");
+export const saveWishlistToStorage = (items: ProductType[], userId?: string): void => {
+  try {
+    window.localStorage.setItem(getWishlistKey(userId), JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+const initialAuthUser = getStoredAuthUser();
+const savedItems: ProductType[] = loadWishlistFromStorage(getWishlistKey(initialAuthUser?._id));
+
+let wishlistRouteUnavailable = false;
+
+const mergeLocalWishlistItems = (base: ProductType[], incoming: ProductType[]): ProductType[] => {
+  const merged = [...base];
+  for (const item of incoming) {
+    if (!merged.some((existing) => existing._id === item._id)) {
+      merged.push(item);
+    }
+  }
+  return merged;
+};
 
 // --- WishlistState (Types)
 export type WishlistState = {
@@ -58,53 +88,75 @@ type WishlistApiItem = {
   reviewsCount?: number;
 };
 
-const normalizeWishlistItem = (item: WishlistApiItem): ProductType =>
-  ({
-    _id: item.productId || item._id || "",
-    title: item.title,
-    images: [{ url: item.image || "", publicId: "" }],
-    price: item.price,
-    priceAfterDiscount: item.priceAfterDiscount || item.price,
-    category: (item.category || "electronics") as ProductType["category"],
-    rating: item.rating || 0,
-    reviewsCount: item.reviewsCount || 0,
-    discount: 0,
-    description: "",
-    createdAt: "",
-    updatedAt: "",
-  });
+const normalizeWishlistItem = (item: WishlistApiItem): ProductType => ({
+  _id: item.productId || item._id || "",
+  title: item.title,
+  images: [{ url: item.image || "", publicId: "" }],
+  price: item.price,
+  priceAfterDiscount: item.priceAfterDiscount ?? item.price,
+  category: (item.category || "electronics") as ProductType["category"],
+  rating: item.rating || 0,
+  reviewsCount: item.reviewsCount || 0,
+  discount: 0,
+  description: "",
+  createdAt: "",
+  updatedAt: "",
+});
 
-/** Fetch wishlist from DB on login */
+const serializeWishlistItem = (product: ProductType) => ({
+  productId: product._id,
+  title: product.title,
+  image: product.images[0]?.url || "",
+  price: product.price,
+  priceAfterDiscount: product.priceAfterDiscount,
+  category: product.category,
+  rating: product.rating,
+  reviewsCount: product.reviewsCount,
+});
+
+/** Fetch wishlist from DB on login / page refresh */
 export const fetchWishlistFromDB = createAsyncThunk<ProductType[], void, { rejectValue: string }>(
   "wishlist/fetchWishlistFromDB",
   async (_, { rejectWithValue }) => {
+    const userId = getStoredAuthUser()?._id;
+    if (wishlistRouteUnavailable) {
+      return loadWishlistFromStorage(getWishlistKey(userId));
+    }
+
     try {
       const response = await api.get<WishlistApiItem[]>("/wishlist");
-      // Normalize DB WishlistItem entity format to ProductType format if needed
-      return response.data.map(normalizeWishlistItem);
+      const normalized = Array.isArray(response.data) ? response.data.map(normalizeWishlistItem) : [];
+      saveWishlistToStorage(normalized, userId);
+      return normalized;
     } catch (error) {
+      if (isRouteNotFoundError(error)) {
+        wishlistRouteUnavailable = true;
+        return loadWishlistFromStorage(getWishlistKey(userId));
+      }
       return rejectWithValue(errorMsg(error));
     }
   },
 );
 
 /** Add item to wishlist in DB */
-export const syncAddToWishlistDB = createAsyncThunk<void, ProductType, { rejectValue: string }>(
+export const syncAddToWishlistDB = createAsyncThunk<ProductType[], ProductType, { rejectValue: string }>(
   "wishlist/syncAddToWishlistDB",
   async (product, { rejectWithValue }) => {
+    const userId = getStoredAuthUser()?._id;
+    if (wishlistRouteUnavailable) {
+      return mergeLocalWishlistItems(loadWishlistFromStorage(getWishlistKey(userId)), [product]);
+    }
+
     try {
-      const payload = {
-        productId: product._id,
-        title: product.title,
-        image: product.images[0]?.url || "",
-        price: product.price,
-        priceAfterDiscount: product.priceAfterDiscount,
-        category: product.category,
-        rating: product.rating,
-        reviewsCount: product.reviewsCount,
-      };
-      await api.post("/wishlist", payload);
+      const response = await api.post<WishlistApiItem[]>("/wishlist", serializeWishlistItem(product));
+      const normalized = Array.isArray(response.data) ? response.data.map(normalizeWishlistItem) : [product];
+      saveWishlistToStorage(normalized, userId);
+      return normalized;
     } catch (error) {
+      if (isRouteNotFoundError(error)) {
+        wishlistRouteUnavailable = true;
+        return loadWishlistFromStorage(getWishlistKey(userId));
+      }
       return rejectWithValue(errorMsg(error));
     }
   },
@@ -114,10 +166,18 @@ export const syncAddToWishlistDB = createAsyncThunk<void, ProductType, { rejectV
 export const syncRemoveFromWishlistDB = createAsyncThunk<string, string, { rejectValue: string }>(
   "wishlist/syncRemoveFromWishlistDB",
   async (productId, { rejectWithValue }) => {
+    if (wishlistRouteUnavailable) {
+      return productId;
+    }
+
     try {
       await api.delete(`/wishlist/${productId}`);
       return productId;
     } catch (error) {
+      if (isRouteNotFoundError(error)) {
+        wishlistRouteUnavailable = true;
+        return productId;
+      }
       return rejectWithValue(errorMsg(error));
     }
   },
@@ -127,20 +187,43 @@ export const syncRemoveFromWishlistDB = createAsyncThunk<string, string, { rejec
 export const mergeGuestWishlistDB = createAsyncThunk<ProductType[], ProductType[], { rejectValue: string }>(
   "wishlist/mergeGuestWishlistDB",
   async (guestItems, { rejectWithValue }) => {
+    const userId = getStoredAuthUser()?._id;
+    const validGuestItems = guestItems.filter((item) => isValidObjectId(item._id));
+
+    if (wishlistRouteUnavailable) {
+      const merged = mergeLocalWishlistItems(loadWishlistFromStorage(getWishlistKey(userId)), validGuestItems);
+      saveWishlistToStorage(merged, userId);
+      return merged;
+    }
+
+    if (validGuestItems.length === 0) {
+      try {
+        const response = await api.get<WishlistApiItem[]>("/wishlist");
+        const normalized = Array.isArray(response.data) ? response.data.map(normalizeWishlistItem) : [];
+        saveWishlistToStorage(normalized, userId);
+        return normalized;
+      } catch (error) {
+        if (isRouteNotFoundError(error)) {
+          wishlistRouteUnavailable = true;
+          return loadWishlistFromStorage(getWishlistKey(userId));
+        }
+        return rejectWithValue(errorMsg(error));
+      }
+    }
+
     try {
-      const payload = guestItems.map((item) => ({
-        productId: item._id,
-        title: item.title,
-        image: item.images[0]?.url || "",
-        price: item.price,
-        priceAfterDiscount: item.priceAfterDiscount,
-        category: item.category,
-        rating: item.rating,
-        reviewsCount: item.reviewsCount,
-      }));
+      const payload = validGuestItems.map(serializeWishlistItem);
       const response = await api.post<WishlistApiItem[]>("/wishlist/merge", payload);
-      return response.data.map(normalizeWishlistItem);
+      const normalized = Array.isArray(response.data) ? response.data.map(normalizeWishlistItem) : [];
+      saveWishlistToStorage(normalized, userId);
+      return normalized;
     } catch (error) {
+      if (isRouteNotFoundError(error)) {
+        wishlistRouteUnavailable = true;
+        const merged = mergeLocalWishlistItems(loadWishlistFromStorage(getWishlistKey(userId)), validGuestItems);
+        saveWishlistToStorage(merged, userId);
+        return merged;
+      }
       return rejectWithValue(errorMsg(error));
     }
   },
@@ -173,12 +256,38 @@ const wishlistSlice = createSlice({
   extraReducers: (builder) => {
     builder.addCase(fetchWishlistFromDB.fulfilled, (state, action) => {
       state.loading = false;
+      state.error = "";
+      state.items = action.payload;
+    });
+    builder.addCase(syncAddToWishlistDB.fulfilled, (state, action) => {
+      state.loading = false;
+      state.error = "";
       state.items = action.payload;
     });
     builder.addCase(mergeGuestWishlistDB.fulfilled, (state, action) => {
       state.loading = false;
+      state.error = "";
       state.items = action.payload;
     });
+    builder.addMatcher(
+      isAnyOf(fetchWishlistFromDB.pending, mergeGuestWishlistDB.pending),
+      (state) => {
+        state.loading = true;
+        state.error = "";
+      },
+    );
+    builder.addMatcher(
+      isAnyOf(
+        fetchWishlistFromDB.rejected,
+        syncAddToWishlistDB.rejected,
+        syncRemoveFromWishlistDB.rejected,
+        mergeGuestWishlistDB.rejected,
+      ),
+      (state, action) => {
+        state.loading = false;
+        state.error = action.payload || "Unable to sync wishlist with server";
+      },
+    );
   },
 });
 
@@ -192,5 +301,3 @@ export const {
 } = wishlistSlice.actions;
 
 export default wishlistSlice.reducer;
-
-

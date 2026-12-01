@@ -10,12 +10,13 @@ import { useAppSelector } from "@app/hooks";
 
 // --- Local Components
 import EmptyState from "@components/empty-state/EmptyState";
+import Spinner from "@components/spinner/Spinner";
 import CartProduct from "@pages/cart/components/CartProduct";
 import CartSummary from "@pages/cart/components/CartSummary";
 
 // --- Main Component
 const Cart = () => {
-  const { cart } = useAppSelector((state) => state.cart);
+  const { cart, loading } = useAppSelector((state) => state.cart);
   const { isAuthenticated } = useAppSelector((state) => state.auth);
 
   // --- Login Gate for Guests
@@ -45,6 +46,15 @@ const Cart = () => {
             Register
           </Link>
         </div>
+      </div>
+    );
+  }
+
+  // --- Loading Cart
+  if (loading && cart.length === 0) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh]">
+        <Spinner />
       </div>
     );
   }

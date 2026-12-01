@@ -11,9 +11,43 @@ import type { OrderType } from "@/types/types";
 // --- Error Message
 const errorMsg = (error: unknown) => {
   if (axios.isAxiosError(error)) {
-    return error.response?.data?.message || "Server Error";
+    const data = error.response?.data as
+      | { message?: string; error?: string; errors?: Array<{ message?: string }> }
+      | string
+      | undefined;
+    if (typeof data === "string" && data.trim()) return data;
+    if (data && typeof data === "object") {
+      if (data.message) return data.message;
+      if (data.error) return data.error;
+      if (Array.isArray(data.errors) && data.errors[0]?.message) return data.errors[0].message;
+    }
+    return error.message || "Server Error";
   }
   return error instanceof Error ? error.message : "Something went wrong!";
+};
+
+export type CreateOrderItemPayload = {
+  productId: string;
+  title: string;
+  image: string;
+  price: number;
+  count: number;
+};
+
+export type CreateOrderPayload = {
+  customerName: string;
+  email: string;
+  orderItems: CreateOrderItemPayload[];
+  shippingAddress: {
+    city: string;
+    area: string;
+    street: string;
+    phone: string;
+  };
+  paymentMethod: "card" | "cash";
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  razorpaySignature?: string;
 };
 
 // --- Initial State
@@ -73,18 +107,17 @@ export const fetchUserOrders = createAsyncThunk<OrderType[], void, { rejectValue
  * @method POST
  * @access private (logged in user)
  */
-export const createOrder = createAsyncThunk<
-  OrderType,
-  Omit<OrderType, "_id" | "createdAt" | "updatedAt" | "status" | "totalPrice" | "userId">,
-  { rejectValue: string }
->("orders/create-order", async (orderData, { rejectWithValue }) => {
-  try {
-    const response = await api.post("/orders/add-order", orderData);
-    return response.data;
-  } catch (error) {
-    return rejectWithValue(errorMsg(error));
-  }
-});
+export const createOrder = createAsyncThunk<OrderType, CreateOrderPayload, { rejectValue: string }>(
+  "orders/create-order",
+  async (orderData, { rejectWithValue }) => {
+    try {
+      const response = await api.post("/orders/add-order", orderData);
+      return response.data;
+    } catch (error) {
+      return rejectWithValue(errorMsg(error));
+    }
+  },
+);
 
 /**
  * @desc Update Order Status

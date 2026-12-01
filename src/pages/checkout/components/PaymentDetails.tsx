@@ -1,5 +1,5 @@
 // --- Libraries
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -12,8 +12,7 @@ import { GiWrappingStar } from "react-icons/gi";
 
 // --- RTK
 import { useAppDispatch, useAppSelector } from "@app/hooks";
-import { createOrder } from "@features/orders/ordersSlice";
-import { clearCart } from "@features/cart/cartSlice";
+import { createOrder, type CreateOrderPayload } from "@features/orders/ordersSlice";
 import { updateProfile } from "@features/auth/authSlice";
 
 // --- Local Components
@@ -23,13 +22,18 @@ import CustomButton from "@components/custom-button/CustomButton";
 // --- Axios API Client
 import api from "@utils/api";
 
+const PHONE_REGEX = /^([0-9]{10}|(\+201|01|00201)[0-2,5][0-9]{8})$/;
+
 // --- Address Schema
 const AddressSchema = z.object({
-  fullName: z.string().trim().min(3, "Name must be at least 3 characters").max(21),
-  city: z.string().min(3, "City is required").trim(),
-  area: z.string().min(3, "Area is required").trim(),
-  street: z.string().min(3, "Street is required").trim(),
-  phone: z.string().regex(/^[0-9]{10}$/, "Phone must be exactly 10 digits").trim(),
+  fullName: z.string().trim().min(3, "Name must be at least 3 characters").max(21, "Name must not exceed 21 characters"),
+  city: z.string().trim().min(2, "City must be at least 2 characters"),
+  area: z.string().trim().min(2, "Area must be at least 2 characters"),
+  street: z.string().trim().min(3, "Street must be at least 3 characters"),
+  phone: z
+    .string()
+    .trim()
+    .regex(PHONE_REGEX, "Enter a valid 10-digit or mobile phone number (e.g., 01012345678)"),
 });
 type AddressSchemaType = z.infer<typeof AddressSchema>;
 
@@ -48,9 +52,13 @@ const PaymentDetails = () => {
   // --- Payment Method State
   const [payMethod, setPayMethod] = useState<"cash" | "card">("card");
 
-  // --- Address Validation State
+  // --- Address Validation & Submission State
   const [validationError, setValidationError] = useState<string | null>(null);
   const [validatingAddress, setValidatingAddress] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [orderCompleted, setOrderCompleted] = useState(false);
+  const [addressValidationUnavailable, setAddressValidationUnavailable] = useState(false);
+  const submitLockRef = useRef(false);
 
   // --- Billing Address Hook Form Logic
   const {
@@ -86,45 +94,79 @@ const PaymentDetails = () => {
 
   // --- Submit Form
   const onSubmit: SubmitHandler<AddressSchemaType> = async (data) => {
-    setValidationError(null);
-    setValidatingAddress(true);
-
-    const { fullName, ...addressData } = data;
-
-    // 1. AI Address Validation
-    try {
-      const valRes = await api.post("/orders/validate-address", addressData);
-      if (valRes.data && valRes.data.valid === false) {
-        setValidationError(valRes.data.message);
-        setValidatingAddress(false);
-        return;
-      }
-    } catch (err) {
-      console.warn("AI Address validation bypassed due to service error: ", err);
+    if (submittingOrder || orderCompleted) {
+      return;
     }
 
-    setValidatingAddress(false);
+    if (cart.length === 0) {
+      toast.error("Your cart is empty. Please add items before placing an order.", { id: "order-toast" });
+      return;
+    }
 
-    const baseOrderData = {
-      customerName: fullName,
-      email: user?.email || "",
-      orderItems: cart.map(item => ({
-        productId: item.productId,
-        title: item.title,
-        price: item.price,
-        count: item.count,
-        image: item.image,
-        category: item.category
-      })),
-      shippingAddress: addressData,
+    if (!user?.email) {
+      toast.error("Customer email is missing. Please log in again.", { id: "order-toast" });
+      return;
+    }
+
+    setSubmittingOrder(true);
+    setValidationError(null);
+
+    const { fullName, ...addressData } = data;
+    const trimmedAddress = {
+      city: addressData.city.trim(),
+      area: addressData.area.trim(),
+      street: addressData.street.trim(),
+      phone: addressData.phone.trim(),
+    };
+    const sanitizedOrderItems = cart.map((item) => ({
+      productId: item.productId,
+      title: item.title.trim(),
+      image: item.image,
+      price: item.price,
+      count: item.count,
+    }));
+
+    // 1. Optional AI / Backend Address Validation
+    if (!addressValidationUnavailable) {
+      setValidatingAddress(true);
+      try {
+        const valRes = await api.post("/orders/validate-address", {
+          customerName: fullName.trim(),
+          ...trimmedAddress,
+          orderItems: sanitizedOrderItems.map((item) => ({
+            productId: item.productId,
+            count: item.count,
+          })),
+        });
+        if (valRes.data && valRes.data.valid === false) {
+          setValidationError(valRes.data.message || "Delivery address could not be verified.");
+          setValidatingAddress(false);
+          setSubmittingOrder(false);
+          return;
+        }
+      } catch (err) {
+        if (axios.isAxiosError(err) && err.response?.status === 404) {
+          setAddressValidationUnavailable(true);
+        }
+        console.warn("Address validation bypassed due to service unavailability: ", err);
+      }
+      setValidatingAddress(false);
+    }
+
+    const baseOrderData: CreateOrderPayload = {
+      customerName: fullName.trim(),
+      email: user.email.trim(),
+      orderItems: sanitizedOrderItems,
+      shippingAddress: trimmedAddress,
       paymentMethod: payMethod,
     };
 
     if (payMethod === "cash") {
       const resultAction = await dispatch(createOrder(baseOrderData));
       if (createOrder.fulfilled.match(resultAction)) {
-        dispatch(clearCart());
+        setOrderCompleted(true);
         toast.success("🎉 Order placed successfully! Your order is on its way.", {
+          id: "order-toast",
           duration: 4000,
           style: {
             background: "#1a2332",
@@ -137,7 +179,10 @@ const PaymentDetails = () => {
         });
         setTimeout(() => navigate("/profile/orders"), 1500);
       } else if (createOrder.rejected.match(resultAction)) {
-        toast.error((resultAction.payload as string) || "Unable to place order.");
+        toast.error((resultAction.payload as string) || "Unable to place order.", { id: "order-toast" });
+        setSubmittingOrder(false);
+      } else {
+        setSubmittingOrder(false);
       }
       return;
     }
@@ -145,8 +190,25 @@ const PaymentDetails = () => {
     // Online payment flow via Razorpay
     try {
       // 1. Get Razorpay Order ID from backend
-      const res = await api.post("/orders/payment-order", baseOrderData);
+      const res = await api.post("/orders/payment-order", { orderItems: sanitizedOrderItems });
       const { id: razorpayOrderId, amount, currency } = res.data;
+
+      const RazorpayCtor = (
+        window as unknown as {
+          Razorpay?: new (opts: Record<string, unknown>) => {
+            on: (event: string, cb: (res: { error: { description: string } }) => void) => void;
+            open: () => void;
+          };
+        }
+      ).Razorpay;
+
+      if (typeof RazorpayCtor !== "function") {
+        toast.error("Online payment SDK failed to load. Please refresh or select Cash on Delivery.", {
+          id: "order-toast",
+        });
+        setSubmittingOrder(false);
+        return;
+      }
 
       // 2. Configure checkout overlay options
       const options = {
@@ -157,14 +219,19 @@ const PaymentDetails = () => {
         description: "E-Commerce Transaction",
         image: "/logo.svg",
         order_id: razorpayOrderId,
+        modal: {
+          ondismiss: () => {
+            setSubmittingOrder(false);
+          },
+        },
         handler: async (response: {
           razorpay_order_id: string;
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) => {
-          const finalOrderData = {
+          const finalOrderData: CreateOrderPayload = {
             ...baseOrderData,
-            paymentMethod: "card" as "card" | "cash",
+            paymentMethod: "card",
             razorpayOrderId: response.razorpay_order_id,
             razorpayPaymentId: response.razorpay_payment_id,
             razorpaySignature: response.razorpay_signature,
@@ -172,8 +239,9 @@ const PaymentDetails = () => {
 
           const resultAction = await dispatch(createOrder(finalOrderData));
           if (createOrder.fulfilled.match(resultAction)) {
-            dispatch(clearCart());
+            setOrderCompleted(true);
             toast.success("✅ Payment successful! Your order has been confirmed.", {
+              id: "order-toast",
               duration: 4000,
               style: {
                 background: "#1a2332",
@@ -186,39 +254,55 @@ const PaymentDetails = () => {
             });
             setTimeout(() => navigate("/profile/orders"), 1500);
           } else if (createOrder.rejected.match(resultAction)) {
-            toast.error((resultAction.payload as string) || "Unable to confirm order.");
+            toast.error((resultAction.payload as string) || "Unable to confirm order.", { id: "order-toast" });
+            setSubmittingOrder(false);
+          } else {
+            setSubmittingOrder(false);
           }
         },
         prefill: {
-          name: fullName,
-          email: user?.email || "",
-          contact: addressData.phone,
+          name: fullName.trim(),
+          email: user.email.trim(),
+          contact: trimmedAddress.phone,
         },
         theme: {
           color: "#34465b",
         },
       };
 
-      const RazorpayCtor = (
-        window as unknown as {
-          Razorpay: new (opts: Record<string, unknown>) => {
-            on: (event: string, cb: (res: { error: { description: string } }) => void) => void;
-            open: () => void;
-          };
-        }
-      ).Razorpay;
       const rzp = new RazorpayCtor(options);
       rzp.on("payment.failed", (response) => {
-        alert("Payment failed: " + response.error.description);
+        toast.error("Payment failed: " + (response.error?.description || "Transaction declined"), {
+          id: "order-toast",
+        });
+        setSubmittingOrder(false);
       });
       rzp.open();
     } catch (error: unknown) {
-      const msg = axios.isAxiosError(error)
-        ? error.response?.data?.message || error.message
-        : error instanceof Error
-          ? error.message
-          : "Unknown error";
-      alert("Error starting payment flow: " + msg);
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const msg =
+        status === 404 || status === 503
+          ? "Online payment gateway is currently unavailable. Please select Cash on Delivery (COD)."
+          : axios.isAxiosError(error)
+            ? error.response?.data?.message || error.message
+            : error instanceof Error
+              ? error.message
+              : "Unknown error";
+      toast.error(msg, { id: "order-toast" });
+      setSubmittingOrder(false);
+    }
+  };
+
+  const handleCheckoutFormSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submitLockRef.current || submittingOrder || orderCompleted || loading || validatingAddress) {
+      return;
+    }
+    submitLockRef.current = true;
+    try {
+      await handleSubmit(onSubmit)(e);
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -250,7 +334,7 @@ const PaymentDetails = () => {
       <h2 className="relative w-fit text-primary/60 text-2xl font-jetbrains select-none mb-5 before:-bottom-1 before:absolute before:w-full before:h-0.5 before:bg-warning before:rounded-[100%]">
         CHECKOUT
       </h2>
-      <form className="max-sm:p-3 sm:px-10 sm:pb-10 rounded-lg mt-6 sm:mt-10" onSubmit={handleSubmit(onSubmit)}>
+      <form className="max-sm:p-3 sm:px-10 sm:pb-10 rounded-lg mt-6 sm:mt-10" onSubmit={handleCheckoutFormSubmit}>
         {/* 1. Address Section */}
         <h3 className="relative w-fit text-primary/60 text-lg font-jetbrains select-none mb-10 before:-bottom-1 before:absolute before:w-full before:h-0.5 before:bg-warning before:rounded-[100%]">
           1. Billing Address
@@ -359,15 +443,20 @@ const PaymentDetails = () => {
             </div>
           )}
 
-          {!isAddressChanged && (
-            <CustomButton
-              isLoading={loading || validatingAddress}
-              type="submit"
-              className="px-6 w-full sm:w-auto sm:ml-auto mt-6"
-            >
-              {validatingAddress ? "Checking Address..." : payMethod === "card" ? "Pay & Place Order" : "Place Order (COD)"}
-            </CustomButton>
-          )}
+          <CustomButton
+            isLoading={loading || validatingAddress || submittingOrder}
+            disabled={loading || validatingAddress || submittingOrder || orderCompleted || cart.length === 0}
+            type="submit"
+            className="px-6 w-full sm:w-auto sm:ml-auto mt-6"
+          >
+            {validatingAddress
+              ? "Checking Address..."
+              : orderCompleted
+                ? "Order Placed"
+                : payMethod === "card"
+                  ? "Pay & Place Order"
+                  : "Place Order (COD)"}
+          </CustomButton>
         </div>
       </form>
     </div>
